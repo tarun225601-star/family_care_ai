@@ -549,9 +549,19 @@ class LiveCctvFeedRenderer extends StatelessWidget {
     required this.isLiveTickEnabled,
   });
 
+  String _normalizedUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.toLowerCase().startsWith('http://') ||
+        trimmed.toLowerCase().startsWith('https://')) {
+      return trimmed;
+    }
+    return 'http://$trimmed';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final activeUrl = camera.streamUrl.trim();
+    final activeUrl = _normalizedUrl(camera.streamUrl);
 
     Widget innerFeed;
     if (activeUrl.isEmpty) {
@@ -561,8 +571,7 @@ class LiveCctvFeedRenderer extends StatelessWidget {
           style: TextStyle(color: Colors.redAccent, fontSize: 10),
         ),
       );
-    } else if (activeUrl.toLowerCase().startsWith('http://') ||
-        activeUrl.toLowerCase().startsWith('https://')) {
+    } else {
       innerFeed = Mjpeg(
         isLive: isLiveTickEnabled && camera.isLiveStreamMode,
         stream: activeUrl,
@@ -577,15 +586,25 @@ class LiveCctvFeedRenderer extends StatelessWidget {
           }
           return Container(
             color: const Color(0xFF0F172A),
-            child: const Column(
+            padding: const EdgeInsets.all(6),
+            child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.videocam_off, color: Colors.redAccent, size: 22),
-                SizedBox(height: 4),
+                const Icon(Icons.videocam_off,
+                    color: Colors.orangeAccent, size: 20),
+                const SizedBox(height: 4),
                 Text(
-                  'STREAM RECONNECTING...',
+                  activeUrl,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 8.5),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'CONNECTING STREAM...',
                   style: TextStyle(
-                    color: Colors.redAccent,
+                    color: Colors.orangeAccent,
                     fontSize: 9,
                     fontWeight: FontWeight.bold,
                   ),
@@ -595,29 +614,6 @@ class LiveCctvFeedRenderer extends StatelessWidget {
           );
         },
       );
-    } else {
-      innerFeed = camera.lastFrameBytes != null &&
-              camera.lastFrameBytes!.isNotEmpty
-          ? Image.memory(camera.lastFrameBytes!, fit: BoxFit.cover)
-          : Container(
-              color: const Color(0xFF0F172A),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.settings_input_hdmi,
-                      color: Colors.cyanAccent, size: 22),
-                  SizedBox(height: 4),
-                  Text(
-                    'CUSTOM LINK MODE',
-                    style: TextStyle(
-                      color: Colors.cyanAccent,
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            );
     }
 
     return RepaintBoundary(
@@ -626,6 +622,7 @@ class LiveCctvFeedRenderer extends StatelessWidget {
     );
   }
 }
+
 
 // ============================================================================
 // 6. MAIN DASHBOARD (24x7 AUTO SNAPSHOT LOGGING BY PROMPT & EDGE ENGINES)
