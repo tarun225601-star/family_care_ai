@@ -119,7 +119,7 @@ class OfflineEdgeResult {
 
 class EnterpriseVault {
   static String masterSecurityPrompt =
-      'Monitor activity according to custom rule and automatically log snapshot on match.';
+      'High sensitivity rule: immediately log a snapshot whenever a person is smoking bidi or any fire, flame, or smoke appears or changes in the frame.';
   static String selectedLanguage = 'Hindi (हिन्दी)';
   static bool autoWatchdogEnabled = false;
   static bool offlineYoloEnabled = true;
@@ -128,55 +128,10 @@ class EnterpriseVault {
   static List<CameraNodeConfig> cameras = [];
   static List<SecurityIncidentLog> incidentLogs = [];
 
-  static List<CameraNodeConfig> getDefaultEightCameras() {
-    return [
-      CameraNodeConfig(
-        id: 'CAM_01',
-        name: 'Cam 01 - Main Entrance',
-        streamUrl: 'https://picsum.photos/seed/gate01/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_02',
-        name: 'Cam 02 - Cash Counter',
-        streamUrl: 'https://picsum.photos/seed/cash02/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_03',
-        name: 'Cam 03 - Warehouse Bay',
-        streamUrl: 'https://picsum.photos/seed/store03/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_04',
-        name: 'Cam 04 - Outer Wall',
-        streamUrl: 'https://picsum.photos/seed/wall04/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_05',
-        name: 'Cam 05 - Server Vault',
-        streamUrl: 'https://picsum.photos/seed/vault05/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_06',
-        name: 'Cam 06 - Parking Lot',
-        streamUrl: 'https://picsum.photos/seed/park06/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_07',
-        name: 'Cam 07 - Reception',
-        streamUrl: 'https://picsum.photos/seed/lobby07/800/450',
-      ),
-      CameraNodeConfig(
-        id: 'CAM_08',
-        name: 'Cam 08 - Rear Exit',
-        streamUrl: 'https://picsum.photos/seed/exit08/800/450',
-      ),
-    ];
-  }
-
   static Future<void> loadAllFromDisk() async {
     final prefs = await SharedPreferences.getInstance();
     masterSecurityPrompt = prefs.getString('off_master_prompt') ??
-        'Monitor activity according to custom rule and automatically log snapshot on match.';
+        'High sensitivity rule: immediately log a snapshot whenever a person is smoking bidi or any fire, flame, or smoke appears or changes in the frame.';
     selectedLanguage = prefs.getString('off_lang') ?? 'Hindi (हिन्दी)';
     autoWatchdogEnabled = prefs.getBool('off_watchdog') ?? false;
     offlineYoloEnabled = prefs.getBool('off_edge_yolo') ?? true;
@@ -191,10 +146,10 @@ class EnterpriseVault {
             .map((e) => CameraNodeConfig.fromJson(e as Map<String, dynamic>))
             .toList();
       } catch (_) {
-        cameras = getDefaultEightCameras();
+        cameras = [];
       }
     } else {
-      cameras = getDefaultEightCameras();
+      cameras = [];
     }
 
     final logJson = prefs.getString('off_incident_logs');
@@ -286,7 +241,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.05,
         endRatio: 0.95,
         stepSamples: 450,
-        pixelDeltaThreshold: 22,
+        pixelDeltaThreshold: 20,
       );
     }
 
@@ -298,7 +253,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.15,
         endRatio: 0.85,
         stepSamples: 600,
-        pixelDeltaThreshold: 26,
+        pixelDeltaThreshold: 24,
       );
     }
 
@@ -310,7 +265,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.10,
         endRatio: 0.55,
         stepSamples: 300,
-        pixelDeltaThreshold: 20,
+        pixelDeltaThreshold: 18,
       );
       final lowerMotion = _computeRegionalDiff(
         previousBytes,
@@ -318,7 +273,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.50,
         endRatio: 0.90,
         stepSamples: 300,
-        pixelDeltaThreshold: 20,
+        pixelDeltaThreshold: 18,
       );
       mlKitScore = (upperMotion * 0.55) + (lowerMotion * 0.45);
     }
@@ -347,32 +302,32 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.10,
         endRatio: 0.90,
         stepSamples: 450,
-        pixelDeltaThreshold: 22,
+        pixelDeltaThreshold: 20,
       );
     }
 
     final avgSignal = combinedSignal / activeEngines;
     final lowerPrompt = promptRule.toLowerCase();
 
-    double threshold = 9.0;
+    double threshold = 8.0;
     if (lowerPrompt.contains('high') ||
         lowerPrompt.contains('fast') ||
         lowerPrompt.contains('sensitive') ||
         lowerPrompt.contains('तेज़') ||
         lowerPrompt.contains('तुरंत') ||
         lowerPrompt.contains('हल्की')) {
-      threshold = 6.0;
+      threshold = 5.5;
     } else if (lowerPrompt.contains('slow') ||
         lowerPrompt.contains('large') ||
         lowerPrompt.contains('बड़ी')) {
-      threshold = 15.0;
+      threshold = 14.0;
     }
 
     final matched = !isFirstEverFrame &&
         previousBytes != null &&
         (avgSignal >= threshold ||
-            yoloScore >= (threshold + 2.0) ||
-            mlKitScore >= (threshold + 1.5));
+            yoloScore >= (threshold + 1.8) ||
+            mlKitScore >= (threshold + 1.2));
 
     final summary =
         'YOLO(${_hasYoloAsset ? 'TFLite' : 'Edge'}:${yoloScore.toStringAsFixed(1)}%) | '
@@ -1037,8 +992,9 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
             child: EnterpriseVault.cameras.isEmpty
                 ? const Center(
                     child: Text(
-                      'No Cameras Added. Open Settings to Add.',
-                      style: TextStyle(color: Colors.white54),
+                      'कोई कैमरा जुड़ा नहीं है। ऊपर Settings से अपना कैमरा जोड़ें।',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white54, fontSize: 13),
                     ),
                   )
                 : GridView.builder(
@@ -1564,7 +1520,7 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
           TextField(
             controller: _camNameController,
             decoration: const InputDecoration(
-              labelText: 'Camera Name (e.g. Cam 09 - Hall)',
+              labelText: 'Camera Name (e.g. Cam 01 - Gate)',
               border: OutlineInputBorder(),
             ),
           ),
@@ -1582,11 +1538,79 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
             icon: const Icon(Icons.add),
             label: const Text('ADD CAMERA'),
           ),
-          const SizedBox(height: 10),
-          Text(
-            'Active Camera Nodes (${EnterpriseVault.cameras.length})',
-            style: const TextStyle(color: Colors.white70),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Added Cameras (${EnterpriseVault.cameras.length})',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.cyanAccent,
+                ),
+              ),
+              if (EnterpriseVault.cameras.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      EnterpriseVault.cameras.clear();
+                    });
+                  },
+                  icon: const Icon(
+                    Icons.delete_sweep,
+                    color: Colors.redAccent,
+                    size: 18,
+                  ),
+                  label: const Text(
+                    'Remove All',
+                    style: TextStyle(color: Colors.redAccent, fontSize: 12),
+                  ),
+                ),
+            ],
           ),
+          const SizedBox(height: 6),
+          if (EnterpriseVault.cameras.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'कोई कैमरा नहीं है। ऊपर अपना कैमरा जोड़ें।',
+                style: TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+            )
+          else
+            ...EnterpriseVault.cameras.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final cam = entry.value;
+              return Card(
+                color: const Color(0xFF161F30),
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    cam.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  subtitle: Text(
+                    cam.streamUrl,
+                    style:
+                        const TextStyle(fontSize: 10.5, color: Colors.white70),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete, color: Colors.redAccent),
+                    tooltip: 'Delete Camera',
+                    onPressed: () {
+                      setState(() {
+                        EnterpriseVault.cameras.removeAt(idx);
+                      });
+                    },
+                  ),
+                ),
+              );
+            }),
           const SizedBox(height: 16),
           SizedBox(
             height: 46,
