@@ -21,6 +21,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # अगर कोई कस्टम एसेट या इमेज फोल्डर इस्तेमाल करना हो तो यहाँ जोड़ सकते हैं
-  # assets:
-  #   - assets/
