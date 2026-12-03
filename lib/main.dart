@@ -104,24 +104,33 @@ class CameraNodeConfig {
 class OfflineEdgeResult {
   final bool ruleMatched;
   final String summary;
+  final String activityNote;
   final double yoloScore;
   final double mlKitScore;
   final double mobileNetScore;
+  final double avgScore;
+  final double thresholdUsed;
+  final String matchedPromptFocus;
 
   OfflineEdgeResult({
     required this.ruleMatched,
     required this.summary,
+    required this.activityNote,
     required this.yoloScore,
     required this.mlKitScore,
     required this.mobileNetScore,
+    required this.avgScore,
+    required this.thresholdUsed,
+    required this.matchedPromptFocus,
   });
 }
 
 class EnterpriseVault {
   static String masterSecurityPrompt =
-      'High sensitivity rule: immediately log a snapshot whenever a person is smoking bidi or any fire, flame, or smoke appears or changes in the frame.';
+      'Rule: Log snapshot when a person is smoking bidi or fire, flame, smoke, or major motion appears in the frame.';
   static String selectedLanguage = 'Hindi (हिन्दी)';
   static bool autoWatchdogEnabled = false;
+  static bool alertBeepEnabled = true;
   static bool offlineYoloEnabled = true;
   static bool offlineMlKitMediaPipeEnabled = true;
   static bool offlineMobileNetEnabled = true;
@@ -131,9 +140,10 @@ class EnterpriseVault {
   static Future<void> loadAllFromDisk() async {
     final prefs = await SharedPreferences.getInstance();
     masterSecurityPrompt = prefs.getString('off_master_prompt') ??
-        'High sensitivity rule: immediately log a snapshot whenever a person is smoking bidi or any fire, flame, or smoke appears or changes in the frame.';
+        'Rule: Log snapshot when a person is smoking bidi or fire, flame, smoke, or major motion appears in the frame.';
     selectedLanguage = prefs.getString('off_lang') ?? 'Hindi (हिन्दी)';
     autoWatchdogEnabled = prefs.getBool('off_watchdog') ?? false;
+    alertBeepEnabled = prefs.getBool('off_alert_beep') ?? true;
     offlineYoloEnabled = prefs.getBool('off_edge_yolo') ?? true;
     offlineMlKitMediaPipeEnabled = prefs.getBool('off_edge_mlkit') ?? true;
     offlineMobileNetEnabled = prefs.getBool('off_edge_mobilenet') ?? true;
@@ -170,6 +180,7 @@ class EnterpriseVault {
     await prefs.setString('off_master_prompt', masterSecurityPrompt);
     await prefs.setString('off_lang', selectedLanguage);
     await prefs.setBool('off_watchdog', autoWatchdogEnabled);
+    await prefs.setBool('off_alert_beep', alertBeepEnabled);
     await prefs.setBool('off_edge_yolo', offlineYoloEnabled);
     await prefs.setBool('off_edge_mlkit', offlineMlKitMediaPipeEnabled);
     await prefs.setBool('off_edge_mobilenet', offlineMobileNetEnabled);
@@ -190,7 +201,27 @@ class EnterpriseVault {
 }
 
 // ============================================================================
-// 2. OFFLINE 3-ENGINE EDGE EVALUATOR (YOLO + ML KIT/MEDIAPIPE + MOBILENET)
+// 2. ALERT BEEP & HAPTIC HELPER (100% OFFLINE SYSTEM SOUND)
+// ============================================================================
+
+class OfflineAlertSound {
+  static Future<void> triggerAlertBeep({bool heavy = true}) async {
+    if (!EnterpriseVault.alertBeepEnabled) return;
+    try {
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {}
+    try {
+      if (heavy) {
+        await HapticFeedback.heavyImpact();
+      } else {
+        await HapticFeedback.mediumImpact();
+      }
+    } catch (_) {}
+  }
+}
+
+// ============================================================================
+// 3. OFFLINE 3-ENGINE EDGE EVALUATOR (35%+ THRESHOLD + ACTIVITY SUMMARY)
 // ============================================================================
 
 class OfflineEdgeVisionEngine {
@@ -215,6 +246,58 @@ class OfflineEdgeVisionEngine {
     }
   }
 
+  static String _detectPromptFocus(String promptRule) {
+    final p = promptRule.toLowerCase();
+    final tags = <String>[];
+    if (p.contains('bidi') ||
+        p.contains('smoke') ||
+        p.contains('smoking') ||
+        p.contains('बीड़ी') ||
+        p.contains('धुआं') ||
+        p.contains('धुएँ')) {
+      tags.add('Smoke/Bidi');
+    }
+    if (p.contains('fire') ||
+        p.contains('flame') ||
+        p.contains('आग') ||
+        p.contains('लपट')) {
+      tags.add('Fire/Flame');
+    }
+    if (p.contains('person') ||
+        p.contains('people') ||
+        p.contains('human') ||
+        p.contains('आदमी') ||
+        p.contains('इंसान') ||
+        p.contains('व्यक्ति')) {
+      tags.add('Person/Pose');
+    }
+    if (tags.isEmpty) {
+      return 'Custom Rule';
+    }
+    return tags.join('+');
+  }
+
+  static double _computeThresholdFromPrompt(String promptRule) {
+    final p = promptRule.toLowerCase();
+    double threshold = 36.0;
+
+    if (p.contains('slow') ||
+        p.contains('large') ||
+        p.contains('big') ||
+        p.contains('बड़ी') ||
+        p.contains('धीमा')) {
+      threshold = 45.0;
+    } else if (p.contains('high') ||
+        p.contains('sensitive') ||
+        p.contains('strict') ||
+        p.contains('सख्त')) {
+      threshold = 35.0;
+    }
+
+    if (threshold < 35.0) threshold = 35.0;
+    return threshold;
+  }
+
   static Future<OfflineEdgeResult> evaluateFrame({
     required Uint8List? previousBytes,
     required Uint8List currentBytes,
@@ -223,13 +306,20 @@ class OfflineEdgeVisionEngine {
   }) async {
     await _probeBundledAssets();
 
+    final threshold = _computeThresholdFromPrompt(promptRule);
+    final promptFocus = _detectPromptFocus(promptRule);
+
     if (currentBytes.isEmpty) {
       return OfflineEdgeResult(
         ruleMatched: false,
         summary: 'EMPTY_FRAME',
+        activityNote: '',
         yoloScore: 0,
         mlKitScore: 0,
         mobileNetScore: 0,
+        avgScore: 0,
+        thresholdUsed: threshold,
+        matchedPromptFocus: promptFocus,
       );
     }
 
@@ -241,7 +331,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.05,
         endRatio: 0.95,
         stepSamples: 450,
-        pixelDeltaThreshold: 20,
+        pixelDeltaThreshold: 26,
       );
     }
 
@@ -253,7 +343,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.15,
         endRatio: 0.85,
         stepSamples: 600,
-        pixelDeltaThreshold: 24,
+        pixelDeltaThreshold: 30,
       );
     }
 
@@ -265,7 +355,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.10,
         endRatio: 0.55,
         stepSamples: 300,
-        pixelDeltaThreshold: 18,
+        pixelDeltaThreshold: 24,
       );
       final lowerMotion = _computeRegionalDiff(
         previousBytes,
@@ -273,7 +363,7 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.50,
         endRatio: 0.90,
         stepSamples: 300,
-        pixelDeltaThreshold: 18,
+        pixelDeltaThreshold: 24,
       );
       mlKitScore = (upperMotion * 0.55) + (lowerMotion * 0.45);
     }
@@ -302,44 +392,54 @@ class OfflineEdgeVisionEngine {
         startRatio: 0.10,
         endRatio: 0.90,
         stepSamples: 450,
-        pixelDeltaThreshold: 20,
+        pixelDeltaThreshold: 26,
       );
     }
 
     final avgSignal = combinedSignal / activeEngines;
-    final lowerPrompt = promptRule.toLowerCase();
-
-    double threshold = 8.0;
-    if (lowerPrompt.contains('high') ||
-        lowerPrompt.contains('fast') ||
-        lowerPrompt.contains('sensitive') ||
-        lowerPrompt.contains('तेज़') ||
-        lowerPrompt.contains('तुरंत') ||
-        lowerPrompt.contains('हल्की')) {
-      threshold = 5.5;
-    } else if (lowerPrompt.contains('slow') ||
-        lowerPrompt.contains('large') ||
-        lowerPrompt.contains('बड़ी')) {
-      threshold = 14.0;
-    }
 
     final matched = !isFirstEverFrame &&
         previousBytes != null &&
         (avgSignal >= threshold ||
-            yoloScore >= (threshold + 1.8) ||
-            mlKitScore >= (threshold + 1.2));
+            yoloScore >= (threshold + 3.0) ||
+            mlKitScore >= (threshold + 2.0));
+
+    final isHindi = EnterpriseVault.selectedLanguage.contains('Hindi');
+    String motionDesc;
+    if (avgSignal >= 55.0) {
+      motionDesc = isHindi
+          ? 'फ़्रेम में बहुत बड़ा या अचानक बदलाव दिखा'
+          : 'Large or sudden frame change detected';
+    } else if (mlKitScore > yoloScore && mlKitScore > mobileNetScore) {
+      motionDesc = isHindi
+          ? 'फ़्रेम के ऊपरी/निचले हिस्से में हलचल दिखी'
+          : 'Motion detected across upper/lower frame regions';
+    } else {
+      motionDesc = isHindi
+          ? 'फ़्रेम में तय सीमा से अधिक बदलाव दिखा'
+          : 'Frame change exceeded threshold';
+    }
+
+    final activityNote = isHindi
+        ? 'क्या हुआ: $motionDesc (${avgSignal.toStringAsFixed(1)}%) • नियम फोकस: $promptFocus'
+        : 'What happened: $motionDesc (${avgSignal.toStringAsFixed(1)}%) • Focus: $promptFocus';
 
     final summary =
         'YOLO(${_hasYoloAsset ? 'TFLite' : 'Edge'}:${yoloScore.toStringAsFixed(1)}%) | '
-        'MLKit/MediaPipe(${mlKitScore.toStringAsFixed(1)}%) | '
-        'MobileNet(${_hasMobileNetAsset ? 'TFLite' : 'Edge'}:${mobileNetScore.toStringAsFixed(1)}%)';
+        'MLKit(${mlKitScore.toStringAsFixed(1)}%) | '
+        'MobileNet(${_hasMobileNetAsset ? 'TFLite' : 'Edge'}:${mobileNetScore.toStringAsFixed(1)}%) '
+        '[Thr:${threshold.toStringAsFixed(0)}%]';
 
     return OfflineEdgeResult(
       ruleMatched: matched,
       summary: summary,
+      activityNote: activityNote,
       yoloScore: yoloScore,
       mlKitScore: mlKitScore,
       mobileNetScore: mobileNetScore,
+      avgScore: avgSignal,
+      thresholdUsed: threshold,
+      matchedPromptFocus: promptFocus,
     );
   }
 
@@ -377,12 +477,26 @@ class OfflineEdgeVisionEngine {
 }
 
 // ============================================================================
-// 3. UNIVERSAL FRAME EXTRACTOR (HTTP / MJPEG / SNAPSHOT / WIDGET CAPTURE)
+// 4. UNIVERSAL FRAME EXTRACTOR (HTTP / MJPEG / SNAPSHOT / WIDGET CAPTURE)
 // ============================================================================
 
 class UniversalFrameFetcher {
+  static String sanitizeUrl(String rawUrl) {
+    var s = rawUrl.trim();
+    if (s.isEmpty) return '';
+    final mdMatch = RegExp(r'\[([^\]]+)\]\([^\)]+\)').firstMatch(s);
+    if (mdMatch != null && mdMatch.groupCount >= 1) {
+      s = mdMatch.group(1)!.trim();
+    }
+    s = s.replaceAll(RegExp(r'[\[\]\(\)<>"]'), '').trim();
+    s = s.replaceFirst(RegExp(r'^(https?://)+', caseSensitive: false), '');
+    if (s.isEmpty) return '';
+    return 'http://$s';
+  }
+
   static Uri _withCacheBust(String rawUrl) {
-    final parsed = Uri.parse(rawUrl.trim());
+    final cleaned = sanitizeUrl(rawUrl);
+    final parsed = Uri.parse(cleaned);
     return parsed.replace(
       queryParameters: {
         ...parsed.queryParameters,
@@ -459,7 +573,7 @@ class UniversalFrameFetcher {
     required String rawUrl,
     GlobalKey? widgetKey,
   }) async {
-    final cleaned = rawUrl.trim();
+    final cleaned = sanitizeUrl(rawUrl);
 
     if (cleaned.toLowerCase().startsWith('http://') ||
         cleaned.toLowerCase().startsWith('https://')) {
@@ -504,7 +618,7 @@ class UniversalFrameFetcher {
 }
 
 // ============================================================================
-// 4. APP ENTRY & THEME
+// 5. APP ENTRY & THEME
 // ============================================================================
 
 void main() async {
@@ -536,7 +650,7 @@ class FinalOfflineGuardApp extends StatelessWidget {
 }
 
 // ============================================================================
-// 5. LIVE CAMERA FEED WIDGET (REPAINTBOUNDARY FOR UNIVERSAL SNAPSHOT)
+// 6. LIVE CAMERA FEED WIDGET
 // ============================================================================
 
 class LiveCctvFeedRenderer extends StatelessWidget {
@@ -549,19 +663,9 @@ class LiveCctvFeedRenderer extends StatelessWidget {
     required this.isLiveTickEnabled,
   });
 
-  String _normalizedUrl(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '';
-    if (trimmed.toLowerCase().startsWith('http://') ||
-        trimmed.toLowerCase().startsWith('https://')) {
-      return trimmed;
-    }
-    return 'http://$trimmed';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final activeUrl = _normalizedUrl(camera.streamUrl);
+    final activeUrl = UniversalFrameFetcher.sanitizeUrl(camera.streamUrl);
 
     Widget innerFeed;
     if (activeUrl.isEmpty) {
@@ -590,8 +694,11 @@ class LiveCctvFeedRenderer extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.videocam_off,
-                    color: Colors.orangeAccent, size: 20),
+                const Icon(
+                  Icons.videocam_off,
+                  color: Colors.orangeAccent,
+                  size: 20,
+                ),
                 const SizedBox(height: 4),
                 Text(
                   activeUrl,
@@ -623,9 +730,8 @@ class LiveCctvFeedRenderer extends StatelessWidget {
   }
 }
 
-
 // ============================================================================
-// 6. MAIN DASHBOARD (24x7 AUTO SNAPSHOT LOGGING BY PROMPT & EDGE ENGINES)
+// 7. MAIN DASHBOARD (3s CHECK + FAST RE-TRIGGER ON MAJOR CHANGE + ALERT BEEP)
 // ============================================================================
 
 class MainCommandDashboard extends StatefulWidget {
@@ -639,7 +745,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
   Timer? _autoGuardTimer;
   bool _isProcessingLog = false;
   bool _liveVideoStreamActive = true;
-  String _guardStatusText = '24x7 OFFLINE AUTO-LOG STANDBY';
+  String _guardStatusText = '24x7 OFFLINE AUTO-LOG STANDBY (MIN 35% + BEEP)';
   final Set<String> _activeCameraIds = {};
 
   @override
@@ -656,6 +762,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
 
   void _startAutoGuardLoop() {
     _autoGuardTimer?.cancel();
+    // हर 3 सेकंड में फ़्रेम जाँचता है ताकि कोई नई या अचानक हलचल छूटे नहीं
     _autoGuardTimer =
         Timer.periodic(const Duration(seconds: 3), (timer) async {
       if (!EnterpriseVault.autoWatchdogEnabled ||
@@ -675,9 +782,13 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
     });
   }
 
-  bool _isWithinBriefDebounce(CameraNodeConfig cam) {
+  bool _shouldSkipForCooldown(CameraNodeConfig cam, double peakSignalScore) {
     if (cam.lastAutoLogTime == null) return false;
-    return DateTime.now().difference(cam.lastAutoLogTime!).inSeconds < 3;
+    final elapsedSeconds =
+        DateTime.now().difference(cam.lastAutoLogTime!).inSeconds;
+    // बहुत बड़ा/अचानक बदलाव (48%+) हो तो 4 सेकंड बाद लॉग बनने दें, वरना 8 सेकंड का गैप रखें
+    final minGap = peakSignalScore >= 48.0 ? 4 : 8;
+    return elapsedSeconds < minGap;
   }
 
   Future<void> _evaluateCameraAndAutoLog(CameraNodeConfig cam) async {
@@ -701,23 +812,32 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
 
     cam.lastFrameBytes = currentBytes;
 
-    if (edge.ruleMatched && !_isWithinBriefDebounce(cam)) {
+    final peakScore = [
+      edge.yoloScore,
+      edge.mlKitScore,
+      edge.mobileNetScore,
+      edge.avgScore,
+    ].reduce((a, b) => a > b ? a : b);
+
+    if (edge.ruleMatched && !_shouldSkipForCooldown(cam, peakScore)) {
       _isProcessingLog = true;
       cam.lastAutoLogTime = DateTime.now();
 
       if (mounted) {
         setState(() {
           _activeCameraIds.add(cam.id);
-          _guardStatusText = 'AUTO-SAVING SNAPSHOT: ${cam.name}';
+          _guardStatusText =
+              'ALERT BEEP & LOGGING (${edge.matchedPromptFocus}): ${cam.name}';
         });
       }
 
       await _recordSnapshotToLog(
         camera: cam,
-        severity: 'AUTO-LOG',
+        severity: 'AUTO-LOG [${edge.matchedPromptFocus}]',
         detailText:
-            'Prompt: ${EnterpriseVault.masterSecurityPrompt}\n${edge.summary}',
+            '${edge.activityNote}\nRule: ${EnterpriseVault.masterSecurityPrompt}\n${edge.summary}',
         imageBytes: currentBytes,
+        playAlertBeep: true,
         notifyUser: true,
       );
 
@@ -725,12 +845,12 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
         setState(() {
           _activeCameraIds.remove(cam.id);
           _isProcessingLog = false;
-          _guardStatusText = 'AUTO-LOGGED (${cam.name}) • ${edge.summary}';
+          _guardStatusText = 'LOGGED (${cam.name}) • ${edge.summary}';
         });
       }
     } else if (mounted) {
       setState(() {
-        _guardStatusText = 'OFFLINE EDGE RUNNING • ${edge.summary}';
+        _guardStatusText = 'SCANNING EVERY 3s • ${edge.summary}';
       });
     }
   }
@@ -740,10 +860,11 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
     required String severity,
     required String detailText,
     required Uint8List imageBytes,
+    required bool playAlertBeep,
     required bool notifyUser,
   }) async {
-    if (notifyUser) {
-      HapticFeedback.mediumImpact();
+    if (playAlertBeep) {
+      await OfflineAlertSound.triggerAlertBeep(heavy: true);
     }
 
     final entry = SecurityIncidentLog(
@@ -752,7 +873,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
       cameraName: '${camera.name} • ${EnterpriseVault.selectedLanguage}',
       severity: severity,
       details: detailText,
-      snapshotUrl: camera.streamUrl,
+      snapshotUrl: UniversalFrameFetcher.sanitizeUrl(camera.streamUrl),
       base64Image: base64Encode(imageBytes),
     );
 
@@ -771,7 +892,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
     if (notifyUser && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Snapshot Auto-Logged: ${camera.name}'),
+          content: Text('Alert & Snapshot Logged: ${camera.name}'),
           duration: const Duration(seconds: 2),
           backgroundColor: Colors.cyan[800],
         ),
@@ -807,11 +928,15 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
     }
 
     camera.lastFrameBytes = bytes;
+    final isHindi = EnterpriseVault.selectedLanguage.contains('Hindi');
     await _recordSnapshotToLog(
       camera: camera,
       severity: 'MANUAL-SNAP',
-      detailText: 'Prompt: ${EnterpriseVault.masterSecurityPrompt}',
+      detailText: isHindi
+          ? 'क्या हुआ: मैनुअल स्नैपशॉट लिया गया\nRule: ${EnterpriseVault.masterSecurityPrompt}'
+          : 'What happened: Manual snapshot captured\nRule: ${EnterpriseVault.masterSecurityPrompt}',
       imageBytes: bytes,
+      playAlertBeep: false,
       notifyUser: true,
     );
   }
@@ -1088,7 +1213,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
                                             ),
                                             SizedBox(height: 6),
                                             Text(
-                                              'LOGGING SNAPSHOT...',
+                                              'ALERT & LOGGING...',
                                               style: TextStyle(
                                                 fontSize: 9,
                                                 color: Colors.amberAccent,
@@ -1145,7 +1270,7 @@ class _MainCommandDashboardState extends State<MainCommandDashboard> {
 }
 
 // ============================================================================
-// 7. FULL SCREEN CAMERA MONITOR
+// 8. FULL SCREEN CAMERA MONITOR
 // ============================================================================
 
 class FullScreenCameraMonitor extends StatefulWidget {
@@ -1212,7 +1337,7 @@ class _FullScreenCameraMonitorState extends State<FullScreenCameraMonitor> {
 }
 
 // ============================================================================
-// 8. SNAPSHOT LOGS SCREEN (SINGLE DELETE & CLEAR ALL)
+// 9. SNAPSHOT LOGS SCREEN (SINGLE DELETE & CLEAR ALL)
 // ============================================================================
 
 class IncidentLogsScreen extends StatefulWidget {
@@ -1358,7 +1483,7 @@ class _IncidentLogsScreenState extends State<IncidentLogsScreen> {
 }
 
 // ============================================================================
-// 9. MASTER CONFIGURATION SCREEN (OFFLINE MODELS + PROMPT + CAMERA NODES)
+// 10. MASTER CONFIGURATION SCREEN (OFFLINE MODELS + BEEP + PROMPT + CAMERAS)
 // ============================================================================
 
 class MasterConfigurationScreen extends StatefulWidget {
@@ -1374,6 +1499,7 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
   late TextEditingController _camNameController;
   late TextEditingController _camUrlController;
   late String _langValue;
+  late bool _alertBeepEnabled;
   late bool _yoloEnabled;
   late bool _mlKitEnabled;
   late bool _mobileNetEnabled;
@@ -1386,6 +1512,7 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
     _camNameController = TextEditingController();
     _camUrlController = TextEditingController();
     _langValue = EnterpriseVault.selectedLanguage;
+    _alertBeepEnabled = EnterpriseVault.alertBeepEnabled;
     _yoloEnabled = EnterpriseVault.offlineYoloEnabled;
     _mlKitEnabled = EnterpriseVault.offlineMlKitMediaPipeEnabled;
     _mobileNetEnabled = EnterpriseVault.offlineMobileNetEnabled;
@@ -1401,15 +1528,15 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
 
   void _addCameraNode() {
     final name = _camNameController.text.trim();
-    final url = _camUrlController.text.trim();
-    if (name.isEmpty || url.isEmpty) return;
+    final cleanedUrl = UniversalFrameFetcher.sanitizeUrl(_camUrlController.text);
+    if (name.isEmpty || cleanedUrl.isEmpty) return;
 
     setState(() {
       EnterpriseVault.cameras.add(
         CameraNodeConfig(
           id: 'CAM_${DateTime.now().millisecondsSinceEpoch}',
           name: name,
-          streamUrl: url,
+          streamUrl: cleanedUrl,
         ),
       );
       _camNameController.clear();
@@ -1420,6 +1547,7 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
   Future<void> _saveAll() async {
     EnterpriseVault.masterSecurityPrompt = _promptController.text.trim();
     EnterpriseVault.selectedLanguage = _langValue;
+    EnterpriseVault.alertBeepEnabled = _alertBeepEnabled;
     EnterpriseVault.offlineYoloEnabled = _yoloEnabled;
     EnterpriseVault.offlineMlKitMediaPipeEnabled = _mlKitEnabled;
     EnterpriseVault.offlineMobileNetEnabled = _mobileNetEnabled;
@@ -1445,11 +1573,16 @@ class _MasterConfigurationScreenState extends State<MasterConfigurationScreen> {
         padding: const EdgeInsets.all(12),
         children: [
           const Text(
-            '1. Offline Edge Models (On-Device)',
+            '1. Offline Edge Models & Alert Sound',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               color: Colors.cyanAccent,
             ),
+          ),
+          SwitchListTile(
+            title: const Text('Alert Beep & Vibration on Auto-Log'),
+            value: _alertBeepEnabled,
+            onChanged: (v) => setState(() => _alertBeepEnabled = v),
           ),
           SwitchListTile(
             title: const Text('YOLO Edge Object Detector'),
